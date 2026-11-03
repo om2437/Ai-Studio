@@ -1,0 +1,20 @@
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Generated media and local data (large, reproducible, or personal)
+projects/
+style_samples/
+generated_audio/
+generated_clips/
+generated_images/
+final_output/
+muxed_clips/
+music/
+models/
+*.db
