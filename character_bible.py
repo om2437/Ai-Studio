@@ -22,7 +22,18 @@ STYLE_PRESETS = {
         "description": "Flat paper-cutout / collage illustration style, simple geometric shapes, layered flat colors, minimal detail - explicitly not realistic or photographic.",
         "tokens": "layered paper cutout collage illustration, simple geometric shapes, textured craft paper, flat layered colors, soft drop shadows, not a photo",
     },
+    "stickman": {
+        "description": "Simple stick figure doodle style - every person is a stick figure with a round white head, a minimal smiley-style face and thin black line limbs. People are told apart only by one signature item (hat, glasses, tie, hair tuft, prop or a single accent colour). Clean minimal line-drawn backgrounds with a few flat colour accents - fun explainer video look, explicitly not realistic.",
+        "tokens": "simple stick figure doodle, every person drawn as a stick figure with a round white head, dot eyes and thin black line limbs, clean white background, minimal line-drawn props, few flat colour accents, fun explainer video style, not a photo",
+        # Stick figures have no faces or bodies to tell apart, so identity lives in one accessory
+        "character_rule": "STICK FIGURE CHARACTERS: everyone is the same basic stick figure, so visual_tokens (and young_visual_tokens) must be: \"stick figure\" + ONE OR TWO signature items that make this person instantly recognisable and different from every other character. Pick items that are UNUSUAL for the story's setting and visible from far away - a brightly coloured hat or cap, a coloured scarf, a big hairstyle, round glasses (e.g. \"stick figure, bright yellow cap, thick black mustache\", \"stick figure, white turban, round glasses\"). Never use ordinary clothing that bystanders in that setting would also wear (ties, suits, shirts, briefcases) - the image model copies those onto everyone. No two characters may share a signature item. No skin tone, face shape or build details.",
+        # Phrased positively: image models often ignore \"no X\" and draw X anyway
+        "distinct_rule": "every other figure is a completely plain stick figure with a bare round head and no accessories",
+    },
 }
+
+# How scene images keep extra people from copying the main character, for styles without their own rule
+DEFAULT_DISTINCT_RULE = "any other people must look clearly different (different ages, faces, hair and clothing)"
 
 SYSTEM_INSTRUCTION = """You create a "Style and Character Bible" for an illustrated documentary.
 
@@ -82,7 +93,7 @@ CHARACTER NAMES (use exactly): {sorted(character_names)}
 LOCATION NAMES (use exactly): {sorted(location_names)}
 
 YOUNG APPEARANCES (also write young_visual_tokens for these): {sorted(young_names & character_names) or 'none'}
-
+{preset.get('character_rule', '')}
 SCRIPT (for context only):
 {approved_script}
 """
@@ -92,6 +103,7 @@ SCRIPT (for context only):
     # The style itself is never left to the model - it comes straight from the preset
     bible["style_tokens"] = preset["tokens"]
     bible["style"] = f"{preset['description']} {bible['palette']}"
+    bible["distinct_rule"] = preset.get("distinct_rule", DEFAULT_DISTINCT_RULE)
 
     # Safety net: if the model didn't pick a valid protagonist, use whoever appears most
     names = {c["name"] for c in bible["characters"]}

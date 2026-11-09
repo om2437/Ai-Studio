@@ -91,9 +91,11 @@ def build_prompt(scene: dict, bible: dict) -> tuple:
     if present:
         # Without this, models copy the main face onto every person in the frame
         names = " and ".join(c["name"] for c in present)
+        # Older bibles have no distinct_rule; they keep the original wording
+        distinct = bible.get("distinct_rule",
+                             "any other people must look clearly different (different ages, faces, hair and clothing)")
         parts.append(
-            f"Only {names} looks like that; any other people must look clearly different "
-            "(different ages, faces, hair and clothing)"
+            f"Only {names} looks like that; {distinct}"
             + (". The reference only defines appearance, not pose or setting" if refs else "")
         )
 
@@ -228,8 +230,12 @@ def _image_part(path: str) -> types.Part:
 
 
 def _scene_intent(scene: dict, bible: dict) -> str:
+    # The judge needs each character's look to spot a bystander that copied it (a clone)
+    looks = {c["name"]: c["visual_tokens"] for c in bible["characters"]}
+    expected = [f"{n} ({looks[n]})" if n in looks else n for n in scene.get("characters", [])]
     return (
-        f"Intended: {scene['visual_description']} | Characters expected: {scene.get('characters')} "
+        f"Intended: {scene['visual_description']} | Characters expected: {expected} "
+        f"| Only these characters may have their listed look; any other person copying it is a clone "
         f"| Location expected: {scene.get('location')} | Required style: {bible['style']}"
     )
 
