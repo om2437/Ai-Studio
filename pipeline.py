@@ -5,7 +5,7 @@ import re
 import time
 from scene_breakdown import breakdown_scenes
 from character_bible import generate_bible
-from image_generator import create_reference_sheets, generate_all_scene_images, redo_scene_image
+from image_generator import create_reference_sheets, generate_all_scene_images, redo_scene_image, image_stats
 from narration_generator import generate_all_narration, project_voice
 from motion_generator import apply_motion_to_all
 from assembly import assemble_documentary
@@ -72,7 +72,7 @@ def run_pipeline(project_dir: str, log=print) -> dict:
 
     if "scenes" not in state:
         log("Breaking script into scenes...")
-        state["scenes"] = breakdown_scenes(state["script"], state.get("language", "hi"))
+        state["scenes"] = breakdown_scenes(state["script"], state.get("language", "hi"), state["style_choice"])
         save_state(project_dir, state)
     scenes = state["scenes"]
 
@@ -98,7 +98,10 @@ def run_pipeline(project_dir: str, log=print) -> dict:
         scenes, state["bible"], os.path.join(project_dir, "images"), state["seed"],
         existing=state.get("images"), on_result=save_images,
     )
+    # Keep the run's quality numbers with the project, so runs can be compared over time
+    state["image_stats"] = image_stats(state["images"])
     save_state(project_dir, state)
+    log(f"Image quality: {state['image_stats']}")
 
     image_errors = _errors(state["images"])
     if image_errors:

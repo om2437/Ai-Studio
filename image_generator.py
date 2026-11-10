@@ -34,6 +34,7 @@ Judge:
 - has_garbled_text: does the image contain visible garbled or nonsense lettering?
 - match: is the image an acceptable shot for this scene - right kind of subject(s), roughly right setting and action, style_ok is true, and no glaring nonsense (e.g. faces merged into objects, several people who are clones of the main character)?
 Minor detail differences are fine. Keep "reason" to one short sentence.
+- fix_prompt: only when match is false - rewrite the intended description as a corrected image prompt (at most 40 words) that states ONLY what should be visible, in positive words. Never name the unwanted elements (write "a single chip alone in an empty scene", never "no people"): image generators draw whatever a prompt names, even after "no". Empty when match is true.
 """
 
 PICK_SYSTEM_INSTRUCTION = """You are given an intended scene description and two candidate illustrations, A then B.
@@ -45,6 +46,7 @@ class QAResult(BaseModel):
     style_ok: bool
     has_garbled_text: bool
     reason: str
+    fix_prompt: str = ""
 
 
 class PickResult(BaseModel):
@@ -54,6 +56,25 @@ class PickResult(BaseModel):
 
 def _token() -> str:
     return os.getenv("POLLINATIONS_TOKEN", "")
+
+
+# Photographer vocabulary pulls an image model toward photorealism whatever the style says.
+# The scene planner is told not to use it; this filter catches what slips through (defense in depth).
+PHOTO_WORDS = re.compile(
+    r"\b(photo-?realistic|hyper-?realistic|realistic|photograph(?:ic)?|cinematic|dramatic(?:ally)? lit|"
+    r"(?:dramatic|soft|harsh|moody|studio|golden[- ]hour|rim|volumetric) lighting|lighting|illuminated|"
+    r"gleaming|glossy|shiny|shimmering|reflective|reflections?|catching the light|bokeh|depth of field|"
+    r"lens flare|hdr|4k|8k|ultra[- ]detailed|highly detailed|intricate)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_photo_words(text: str) -> str:
+    text = PHOTO_WORDS.sub("", text or "")
+    # Tidy what removal leaves behind: doubled spaces, dangling commas, "a , b"
+    text = re.sub(r"\s+,", ",", re.sub(r",\s*,+", ",", re.sub(r"\s{2,}", " ", text)))
+    text = re.sub(r"\b(a|an|the),\s*", r"\1 ", text, flags=re.IGNORECASE)  # "A, chip" -> "A chip"
+    return text.strip(" ,")
 
 
 def _truncate_words(text: str, max_words: int) -> str:
@@ -68,10 +89,15 @@ def build_prompt(scene: dict, bible: dict) -> tuple:
     chars = {c["name"]: c for c in bible["characters"]}
     loc_lookup = {l["name"]: l["visual_tokens"] for l in bible["locations"]}
 
-    parts = [
-        bible["style_tokens"],
-        f"{scene['shot_type']} shot: {_truncate_words(scene['visual_description'], MAX_VISUAL_WORDS)}",
-    ]
+    show_people = scene.get("show_people", True) or bool(scene.get("characters"))
+    parts = [bible["style_tokens"]]
+    if show_people and bible.get("people_tokens"):
+        parts.append(bible["people_tokens"])
+    parts.append(f"{scene['shot_type']} shot: "
+                 f"{_truncate_words(_strip_photo_words(scene['visual_description']), MAX_VISUAL_WORDS)}")
+    if not show_people:
+        # Said positively - "no people" tends to make the model draw people
+        parts.append("the subject shown on its own in an empty, uncluttered scene")
 
     # Only the characters the scene is actually about - forcing extra people in
     # caused wrong-subject images and attribute bleeding between characters
@@ -101,11 +127,11 @@ def build_prompt(scene: dict, bible: dict) -> tuple:
 
     location = scene.get("location")
     if location in loc_lookup:
-        parts.append(f"setting: {loc_lookup[location]}")
+        parts.append(f"setting: {_strip_photo_words(loc_lookup[location])}")
 
     # Image models garble lettering, so no screen, sign or board should carry any
     parts.append("No text, letters, numbers or logos anywhere in the image")
-    parts.append(bible["palette"])
+    parts.append(_strip_photo_words(bible["palette"]))
     return ". ".join(p.strip().rstrip(".") for p in parts if p), refs
 
 
@@ -196,11 +222,13 @@ def create_reference_sheets(bible: dict, images_dir: str, seed: int) -> dict:
     if not _token():
         return bible
     os.makedirs(images_dir, exist_ok=True)
+    # A sheet always shows a person, so it needs the style's people wording - every scene copies the sheet
+    style = ". ".join(t for t in (bible["style_tokens"], bible.get("people_tokens")) if t)
     for i, c in enumerate(bible["characters"]):
         if c.get("ref_url"):
             continue
         prompt = (
-            f"{bible['style_tokens']}. Character reference sheet of one single person shown three times: "
+            f"{style}. Character reference sheet of one single person shown three times: "
             f"front view, three-quarter view and side profile, same outfit in each. {c['visual_tokens']}. "
             "Neutral expression, plain light background, no text, no labels"
         )
@@ -212,7 +240,7 @@ def create_reference_sheets(bible: dict, images_dir: str, seed: int) -> dict:
         if not c.get("young_visual_tokens") or c.get("young_ref_url"):
             continue
         prompt = (
-            f"{bible['style_tokens']}. Character reference sheet of one single person shown three times: "
+            f"{style}. Character reference sheet of one single person shown three times: "
             f"front view, three-quarter view and side profile, same outfit in each. {c['young_visual_tokens']}. "
             "Neutral expression, plain light background, no text, no labels"
         )
@@ -233,11 +261,17 @@ def _scene_intent(scene: dict, bible: dict) -> str:
     # The judge needs each character's look to spot a bystander that copied it (a clone)
     looks = {c["name"]: c["visual_tokens"] for c in bible["characters"]}
     expected = [f"{n} ({looks[n]})" if n in looks else n for n in scene.get("characters", [])]
+    people = "" if scene.get("show_people", True) or expected else " | People expected: none - an object or place shot"
     return (
         f"Intended: {scene['visual_description']} | Characters expected: {expected} "
-        f"| Only these characters may have their listed look; any other person copying it is a clone "
+        f"| Only these characters may have their listed look; any other person copying it is a clone{people} "
         f"| Location expected: {scene.get('location')} | Required style: {bible['style']}"
     )
+
+
+# The QA model is shared and sometimes overloaded (503); waiting longer beats an unchecked image
+QA_ATTEMPTS = 5
+QA_BASE_DELAY = 5.0
 
 
 def _qa_check_image(image_path: str, scene: dict, bible: dict) -> dict:
@@ -254,6 +288,8 @@ def _qa_check_image(image_path: str, scene: dict, bible: dict) -> dict:
             QAResult,
             label="Image QA",
             model=QA_MODEL,
+            attempts=QA_ATTEMPTS,
+            base_delay=QA_BASE_DELAY,
         )
     except DailyQuotaExceeded as e:
         _qa_disabled_reason = str(e)
@@ -287,18 +323,36 @@ def generate_scene_image(scene: dict, bible: dict, images_dir: str, seed: int) -
     path_a, _ = _generate_raw_image(prompt, f"{stem}_a", seed, refs)
     qa_a = _qa_check_image(path_a, scene, bible)
     if qa_a["match"] is not False:
-        return path_a, qa_a
+        return path_a, {**qa_a, "outcome": "first_pass" if qa_a["match"] else "unverified"}
 
-    # Feed the QA complaint back into the retry so it targets the actual problem
-    reinforced = f"{prompt}. Important: {qa_a['reason']} Fix this. Strictly illustrated, not a photograph"
-    path_b, _ = _generate_raw_image(reinforced, f"{stem}_b", seed + 7919, refs)
+    # Retry with the judge's corrected description. Not its complaint: "has extra stick figures"
+    # puts "stick figures" back into the prompt, and image models draw what a prompt names.
+    fix = (qa_a.get("fix_prompt") or "").strip()
+    repaired_scene = {**scene, "visual_description": fix} if fix else scene
+    repaired, _ = build_prompt(repaired_scene, bible)
+    path_b, _ = _generate_raw_image(repaired, f"{stem}_b", seed + 7919, refs)
     qa_b = _qa_check_image(path_b, scene, bible)
     if qa_b["match"] is True:
-        return path_b, qa_b
+        return path_b, {**qa_b, "outcome": "fixed_by_retry"}
 
     best = _pick_better(path_a, path_b, scene, bible)
     qa = qa_b if best == path_b else qa_a
-    return best, {**qa, "reason": f"Both candidates flagged; kept the better one. {qa['reason']}"}
+    return best, {**qa, "outcome": "flagged",
+                  "reason": f"Both candidates flagged; kept the better one. {qa['reason']}"}
+
+
+def image_stats(images: dict) -> dict:
+    """Quality metrics for a run: how many scenes passed QA first time, were rescued by the
+    retry, still look wrong, or could not be checked. First-pass rate is the headline number."""
+    outcomes = [(v.get("qa") or {}).get("outcome") for v in images.values() if isinstance(v, dict) and v.get("path")]
+    counts = {k: outcomes.count(k) for k in ("first_pass", "fixed_by_retry", "flagged", "unverified")}
+    checked = counts["first_pass"] + counts["fixed_by_retry"] + counts["flagged"]
+    counts["total"] = len(outcomes)
+    # Human override rate: the images the reviewer rejected - the truest quality signal
+    counts["user_redone"] = sum(1 for v in images.values() if isinstance(v, dict) and v.get("version"))
+    counts["first_pass_rate"] = round(counts["first_pass"] / checked, 2) if checked else None
+    counts["final_pass_rate"] = round((counts["first_pass"] + counts["fixed_by_retry"]) / checked, 2) if checked else None
+    return counts
 
 
 def generate_all_scene_images(scenes: list, bible: dict, images_dir: str, base_seed: int,

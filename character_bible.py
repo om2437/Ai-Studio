@@ -24,9 +24,12 @@ STYLE_PRESETS = {
     },
     "stickman": {
         "description": "Simple stick figure doodle style - every person is a stick figure with a round white head, a minimal smiley-style face and thin black line limbs. People are told apart only by one signature item (hat, glasses, tie, hair tuft, prop or a single accent colour). Clean minimal line-drawn backgrounds with a few flat colour accents - fun explainer video look, explicitly not realistic.",
-        "tokens": "simple stick figure doodle, every person drawn as a stick figure with a round white head, dot eyes and thin black line limbs, clean white background, minimal line-drawn props, few flat colour accents, fun explainer video style, not a photo",
+        "tokens": "simple black line doodle, flat 2D drawing on a clean white background, minimal line-drawn shapes, few flat colour accents, fun explainer video style, not a photo",
+        # Only added when the scene shows people - in an object shot it would invite stray figures
+        "people_tokens": "every person drawn as a stick figure with a round white head, dot eyes and thin black line limbs",
+        "scene_rule": "- STICK FIGURE COMEDY: favour scenes where stick figures DO something funny and visual - exaggerated reactions (jaw on the floor, sweat drops, hands on head), slapstick, visual gags that land the narration's punchline. At most one scene in three may be an object-only shot. Objects are drawn as simple doodles.\n",
         # Stick figures have no faces or bodies to tell apart, so identity lives in one accessory
-        "character_rule": "STICK FIGURE CHARACTERS: everyone is the same basic stick figure, so visual_tokens (and young_visual_tokens) must be: \"stick figure\" + ONE OR TWO signature items that make this person instantly recognisable and different from every other character. Pick items that are UNUSUAL for the story's setting and visible from far away - a brightly coloured hat or cap, a coloured scarf, a big hairstyle, round glasses (e.g. \"stick figure, bright yellow cap, thick black mustache\", \"stick figure, white turban, round glasses\"). Never use ordinary clothing that bystanders in that setting would also wear (ties, suits, shirts, briefcases) - the image model copies those onto everyone. No two characters may share a signature item. No skin tone, face shape or build details.",
+        "character_rule": "STICK FIGURE CHARACTERS: everyone is the same basic stick figure, so visual_tokens (and young_visual_tokens) must be: \"stick figure\" + ONE OR TWO signature items WORN ON THE HEAD OR FACE that make this person instantly recognisable and different from every other character. Pick items that are UNUSUAL for the story's setting and visible from far away - a brightly coloured hat or cap, a big hairstyle, a coloured headband, round glasses, a mustache (e.g. \"stick figure, bright yellow cap, thick black mustache\", \"stick figure, white turban, round glasses\"). Never use handheld props (cards, phones, briefcases) or ordinary clothing that bystanders would also wear (ties, suits, shirts) - the image model copies those onto everyone. Exception: if the person has a world-famous outfit trademark (e.g. Jensen Huang's black leather jacket), add it as the SECOND item - the first item must still be on the head or face. No two characters may share a signature item. No skin tone, face shape or build details.",
         # Phrased positively: image models often ignore \"no X\" and draw X anyway
         "distinct_rule": "every other figure is a completely plain stick figure with a bare round head and no accessories",
     },
@@ -104,6 +107,7 @@ SCRIPT (for context only):
     bible["style_tokens"] = preset["tokens"]
     bible["style"] = f"{preset['description']} {bible['palette']}"
     bible["distinct_rule"] = preset.get("distinct_rule", DEFAULT_DISTINCT_RULE)
+    bible["people_tokens"] = preset.get("people_tokens", "")
 
     # Safety net: if the model didn't pick a valid protagonist, use whoever appears most
     names = {c["name"] for c in bible["characters"]}

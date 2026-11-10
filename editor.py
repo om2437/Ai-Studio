@@ -53,7 +53,7 @@ def script_from_scenes(scenes: list) -> str:
     return "\n\n".join(blocks)
 
 
-def plan_edit(scenes: list, instruction: str, language: str = DEFAULT_LANGUAGE) -> list:
+def plan_edit(scenes: list, instruction: str, language: str = DEFAULT_LANGUAGE, style_choice: str = None) -> list:
     """One Gemini call: the full new scene list, each tagged with the old scene it came from."""
     lines = [
         f"[{s['scene_id']}] beat={s['beat']} shot={s['shot_type']} characters={s.get('characters', [])} "
@@ -61,7 +61,7 @@ def plan_edit(scenes: list, instruction: str, language: str = DEFAULT_LANGUAGE) 
         for s in scenes
     ]
     prompt = "CURRENT SCENES:\n" + "\n".join(lines) + f"\n\nUSER'S REQUEST: {instruction.strip()}"
-    rules = EDIT_INSTRUCTION.replace("{language}", language_name(language)) + scene_rules(language)
+    rules = EDIT_INSTRUCTION.replace("{language}", language_name(language)) + scene_rules(language, style_choice)
     planned = generate_structured(prompt, rules, list[EditedScene], label="Edit plan")
     if not planned:
         raise RuntimeError("Edit plan came back empty")
@@ -143,7 +143,8 @@ def create_version(root: str, from_dir: str, instruction: str, style_choice: str
     style_changed = style_choice != src["style_choice"]
 
     language = src.get("language", DEFAULT_LANGUAGE)
-    planned = plan_edit(src["scenes"], instruction or f"Keep the story; the visual style changes to {style_choice}.", language)
+    planned = plan_edit(src["scenes"], instruction or f"Keep the story; the visual style changes to {style_choice}.",
+                        language, style_choice)
     scenes, images, narration, summary = diff_versions(src, planned, style_changed)
     script = script_from_scenes(scenes)
 

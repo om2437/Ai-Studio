@@ -22,6 +22,7 @@ Finished videos can be edited with a prompt ("focus on its products") - only the
    ```
    Optional overrides:
    - `GEMINI_TEXT_MODEL`, `GEMINI_QA_MODEL` - change the Gemini models
+   - `GEMINI_FALLBACK_MODEL` - used when the text model is overloaded (503); defaults to the QA model
    - `POLLINATIONS_IMAGE_MODEL` - change the image model (default `black-forest-labs/flux.2-klein-4b`)
    - `ELEVENLABS_VOICE_ID` - voice for projects made before voices were chosen per project
 

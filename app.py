@@ -10,6 +10,7 @@ from pipeline import (create_project, run_pipeline, load_state, save_state, appr
                       list_project_dirs, list_versions)
 from editor import create_version, describe_summary
 from thumbnail import make_thumbnail
+from image_generator import image_stats
 from db import init_db, save_project, list_projects
 
 st.set_page_config(page_title="Documentary Studio", page_icon="🎬", layout="wide")
@@ -369,6 +370,13 @@ def review_screen(project_dir: str):
     st.subheader("Review images")
     st.caption("Nothing is narrated or rendered until you continue. Hover a caption to see what the scene "
                "should show. Redoing an image costs about 0.005 pollen.")
+    stats = image_stats(state.get("images", {}))
+    if stats["first_pass_rate"] is not None:
+        cols = st.columns(4)
+        cols[0].metric("Passed first try", f"{stats['first_pass_rate']:.0%}")
+        cols[1].metric("Fixed by retry", stats["fixed_by_retry"])
+        cols[2].metric("Still flagged", stats["flagged"])
+        cols[3].metric("Redone by you", stats["user_redone"])
     if flagged:
         st.warning(f"The automatic check flagged scenes {flagged} - worth a closer look.")
 
@@ -377,7 +385,9 @@ def review_screen(project_dir: str):
         thumb(item, new_ids)
         with st.popover("Redo", width="stretch"):
             note = st.text_input("What should change? (optional)", key=f"note_{scene['scene_id']}",
-                                 placeholder="e.g. no text on screens, make him younger")
+                                 placeholder="Say what you want, not what to avoid: e.g. a plain blank screen, make him younger",
+                                 help="Image models draw whatever you name - 'no people' often adds people. "
+                                      "Describe what should be there instead.")
             if st.button("Make a new image", key=f"redo_{scene['scene_id']}", type="primary"):
                 with st.spinner("Drawing a new version..."):
                     try:

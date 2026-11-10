@@ -11,6 +11,8 @@ TEXT_MODEL = os.getenv("GEMINI_TEXT_MODEL", "gemini-3-flash-preview")
 # Image QA makes 1-3 calls per scene; quotas are per model, so running it on a separate
 # model keeps it from using up the daily free-tier requests that script/scene/bible need
 QA_MODEL = os.getenv("GEMINI_QA_MODEL", "gemini-3.1-flash-lite")
+# Used when the main model is overloaded (503). Defaults to the QA model: different capacity pool
+FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", QA_MODEL)
 
 # Errors that will never succeed on retry - fail immediately instead of burning time/credits
 NON_RETRYABLE_MARKERS = ("quota_exceeded", "invalid_api_key", "401", "403", "unauthorized", "404 not_found")
@@ -58,28 +60,51 @@ def with_retries(fn, attempts: int = 3, base_delay: float = 3.0, label: str = "c
     raise RuntimeError(f"{label} failed after {attempts} attempts: {last_error}") from last_error
 
 
+def _overloaded(error: Exception) -> bool:
+    message = str(error).lower()
+    return "503" in message or "unavailable" in message or "overloaded" in message
+
+
+def with_fallback(run, model: str, label: str):
+    """run(model) with retries; if the model stays overloaded (503), runs once more on the
+    fallback model. A slightly weaker answer beats a failed stage."""
+    try:
+        return run(model)
+    except RuntimeError as e:
+        if model == FALLBACK_MODEL or not _overloaded(e):
+            raise
+        print(f"{label}: {model} is overloaded - falling back to {FALLBACK_MODEL}")
+        return run(FALLBACK_MODEL)
+
+
 def generate_text(prompt, system_instruction: str, label: str = "Gemini text") -> str:
     client = get_client()
 
-    def call():
-        response = client.models.generate_content(
-            model=TEXT_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(system_instruction=system_instruction),
-        )
-        if not response.text:
-            raise RuntimeError("empty response")
-        return response.text
+    def run(model):
+        def call():
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(system_instruction=system_instruction),
+            )
+            if not response.text:
+                raise RuntimeError("empty response")
+            return response.text
+        return with_retries(call, label=label)
 
-    return with_retries(call, label=label)
+    return with_fallback(run, TEXT_MODEL, label)
 
 
 def generate_structured(contents, system_instruction: str, schema, label: str = "Gemini JSON",
-                        model: str = TEXT_MODEL):
+                        model: str = TEXT_MODEL, attempts: int = 3, base_delay: float = 3.0):
     """Calls Gemini with a response schema (a pydantic model or list[model]) and returns
     the parsed result as plain Python dicts/lists."""
     client = get_client()
+    return with_fallback(lambda m: _structured_once(client, m, contents, system_instruction, schema,
+                                                    label, attempts, base_delay), model, label)
 
+
+def _structured_once(client, model, contents, system_instruction, schema, label, attempts, base_delay):
     def call():
         response = client.models.generate_content(
             model=model,
@@ -97,4 +122,4 @@ def generate_structured(contents, system_instruction: str, schema, label: str = 
             return [p.model_dump() for p in parsed]
         return parsed.model_dump()
 
-    return with_retries(call, label=label)
+    return with_retries(call, attempts=attempts, base_delay=base_delay, label=label)

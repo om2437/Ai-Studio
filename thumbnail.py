@@ -45,7 +45,10 @@ def _idea(state: dict) -> dict:
 
 def _image_prompt(idea: dict, bible: dict) -> tuple:
     chars = {c["name"]: c for c in bible["characters"]}
-    parts, refs = [bible["style_tokens"], idea["image_prompt"]], []
+    parts, refs = [bible["style_tokens"]], []
+    if idea["characters"] and bible.get("people_tokens"):
+        parts.append(bible["people_tokens"])
+    parts.append(idea["image_prompt"])
     for name in idea["characters"][:2]:
         c = chars.get(name)
         if not c:
