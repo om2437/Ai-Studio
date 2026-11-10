@@ -6,8 +6,10 @@ from llm import generate_structured
 from narration_generator import project_voice
 from pipeline import load_state, save_state, list_versions
 from languages import DEFAULT_LANGUAGE, language_name
-from scene_breakdown import Scene, scene_rules, estimate_duration_seconds
-from performance import checked_performance
+from pydantic import BaseModel
+from scene_breakdown import Scene, scene_rules, estimate_duration_seconds, missing_phrases
+from performance import checked_performance, DELIVERY_CUES
+from languages import words_per_minute
 
 POLLEN_PER_IMAGE = 0.005
 
@@ -177,6 +179,93 @@ def create_version(root: str, from_dir: str, instruction: str, style_choice: str
         "edit_instruction": instruction.strip(),
         "created_at": time.strftime("%Y-%m-%d %H:%M"),
         "edit_summary": summary,
+    })
+    return version_dir
+
+
+REVOICE_INSTRUCTION = """You put a NEW narration script onto an existing video whose pictures are already drawn.
+You get the video's scenes in order (what each picture shows and what used to be said over it) and the new script.
+
+Return exactly one item per existing scene, same order, same scene_id. Split the new script across them:
+- Use EVERY word of the new script exactly once, unchanged and in its original order. Never drop, add or reword anything - asides and jokes included.
+- Cut only between sentences or clear phrases, and give each scene the part of the new script that best fits its picture while keeping the order.
+- Keep each part roughly as long as the old narration of that scene (about {min_words}-{max_words} words), so the pictures keep a natural pace.
+- narration_text: that part with the beat headings and [PAUSE] markers removed.
+- performance_text: the same words plus the script's [PAUSE] / [PAUSE-SHORT] markers where they were (add one where a punchline needs a beat), and at most two delivery cues from this list: {cues}. No other changes.
+"""
+
+
+class RevoicedScene(BaseModel):
+    scene_id: int
+    narration_text: str
+    performance_text: str
+
+
+def _fit_script(scenes: list, script: str, language: str) -> list:
+    wpm = words_per_minute(language)
+    rules = REVOICE_INSTRUCTION.replace("{min_words}", str(round(wpm * 4 / 60))) \
+        .replace("{max_words}", str(round(wpm * 13 / 60))) \
+        .replace("{cues}", " ".join(f"[{c}]" for c in DELIVERY_CUES))
+    lines = "\n".join(f"[{s['scene_id']}] picture: {s['visual_description']}\n    old narration: {s['narration_text']}"
+                      for s in scenes)
+    prompt = f"EXISTING SCENES ({len(scenes)}):\n{lines}\n\nNEW SCRIPT:\n{script}"
+    fitted, missing = None, None
+    for attempt in range(2):
+        extra = "" if not missing else ("\n\nIMPORTANT: a previous attempt dropped these words - every word must be used: "
+                                        + " | ".join(missing))
+        result = generate_structured(prompt + extra, rules, list[RevoicedScene], label="Re-voice plan")
+        if len(result) != len(scenes):
+            missing = [f"(returned {len(result)} scenes, need exactly {len(scenes)})"]
+            continue
+        missing = missing_phrases(script, result)
+        fitted = result
+        if not missing:
+            break
+    if fitted is None:
+        raise RuntimeError(f"Couldn't fit the script onto {len(scenes)} scenes - try again")
+    if missing:
+        print(f"Re-voice still misses: {missing}")
+    return fitted
+
+
+def revoice_version(root: str, from_dir: str, new_script: str) -> str:
+    """A new version with every image kept and the narration replaced by a new script, split across
+    the existing scenes. Nothing is generated yet; running it only records narration and renders."""
+    if not new_script.strip():
+        raise ValueError("Paste the new script first.")
+    src = load_state(from_dir)
+    language = src.get("language", DEFAULT_LANGUAGE)
+    fitted = _fit_script(src["scenes"], new_script, language)
+
+    scenes = []
+    for old, new in zip(src["scenes"], fitted):
+        scene = {**old, "narration_text": new["narration_text"].strip(), "performance_text": new["performance_text"]}
+        scene["performance_text"] = checked_performance(scene)
+        scene["duration_seconds"] = estimate_duration_seconds(scene["narration_text"], language)
+        scenes.append(scene)
+
+    number = max(load_state(v).get("version", 1) for v in list_versions(root)) + 1
+    version_dir = os.path.join(root, "versions", f"v{number}")
+    os.makedirs(version_dir, exist_ok=True)
+    save_state(version_dir, {
+        "topic": src["topic"],
+        "language": language,
+        "voice_id": project_voice(src),
+        "style_choice": src["style_choice"],
+        "script": new_script.strip(),
+        "seed": src["seed"],
+        "scenes": scenes,
+        "bible": src["bible"],
+        "images": {sid: dict(img) for sid, img in src.get("images", {}).items()},
+        "narration": {},
+        "images_approved": True,
+        "version": number,
+        "parent": from_dir,
+        "edit_instruction": "New script, same images (re-voiced)",
+        "created_at": time.strftime("%Y-%m-%d %H:%M"),
+        "edit_summary": {"scenes": len(scenes), "added": 0, "removed": 0, "new_image_scenes": [],
+                         "new_audio_scenes": [s["scene_id"] for s in scenes], "unchanged": 0,
+                         "style_changed": False},
     })
     return version_dir
 

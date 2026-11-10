@@ -8,7 +8,7 @@ from languages import LANGUAGES, DEFAULT_LANGUAGE, language_name
 from narration_generator import list_voices, voice_for, project_voice
 from pipeline import (create_project, run_pipeline, load_state, save_state, approve_images, redo_image,
                       list_project_dirs, list_versions)
-from editor import create_version, describe_summary
+from editor import create_version, describe_summary, revoice_version
 from thumbnail import make_thumbnail
 from image_generator import image_stats
 from db import init_db, save_project, list_projects
@@ -459,6 +459,21 @@ def done_panel(outcome: dict, project_dir: str):
             return
         open_version(root, new_dir)
         st.rerun()
+
+    with st.expander("Re-voice with a new script (keep every image)"):
+        st.caption("Paste a new script. It is split across the existing scenes in order and narrated again - "
+                   "no new images, so it only costs narration. Saved as a new version.")
+        new_script = st.text_area("New script", key="revoice_script", height=220)
+        if st.button("Plan re-voice", type="primary"):
+            root = st.session_state.get("project_root", project_dir)
+            try:
+                with st.spinner("Fitting the new script onto the scenes..."):
+                    new_dir = revoice_version(root, project_dir, new_script)
+            except Exception as e:
+                st.error(f"Couldn't re-voice: {e}")
+                return
+            open_version(root, new_dir)
+            st.rerun()
 
 
 def thumbnail_section(project_dir: str):
