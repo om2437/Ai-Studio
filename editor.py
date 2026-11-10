@@ -7,6 +7,7 @@ from narration_generator import project_voice
 from pipeline import load_state, save_state, list_versions
 from languages import DEFAULT_LANGUAGE, language_name
 from scene_breakdown import Scene, scene_rules, estimate_duration_seconds
+from performance import checked_performance
 
 POLLEN_PER_IMAGE = 0.005
 
@@ -87,9 +88,11 @@ def diff_versions(src: dict, planned: list, style_changed: bool) -> tuple:
         else:
             added += 1
 
+        same_words = old and _norm(scene["narration_text"]) == _norm(old["narration_text"])
+        # Unchanged lines keep the performance their audio was recorded with; new ones are checked
+        scene["performance_text"] = old.get("performance_text", "") if same_words else checked_performance(scene)
         audio = old_narration.get(source_id) or {}
-        if old and _norm(scene["narration_text"]) == _norm(old["narration_text"]) \
-                and audio.get("path") and os.path.exists(audio["path"]):
+        if same_words and audio.get("path") and os.path.exists(audio["path"]):
             narration[i] = dict(audio)
         else:
             new_audio_ids.append(i)
