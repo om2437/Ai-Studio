@@ -74,6 +74,8 @@ def _strip_photo_words(text: str) -> str:
     # Tidy what removal leaves behind: doubled spaces, dangling commas, "a , b"
     text = re.sub(r"\s+,", ",", re.sub(r",\s*,+", ",", re.sub(r"\s{2,}", " ", text)))
     text = re.sub(r"\b(a|an|the),\s*", r"\1 ", text, flags=re.IGNORECASE)  # "A, chip" -> "A chip"
+    # "dome under dramatic lighting" -> "dome under" -> "dome"
+    text = re.sub(r"\s+(under|with|in|by|and|of)\s*(?=[,.]|$)", "", text, flags=re.IGNORECASE)
     return text.strip(" ,")
 
 
