@@ -40,29 +40,22 @@ def performance_chunks(scene: dict, cues: bool) -> list:
     text = scene.get("performance_text") or scene["narration_text"]
     if not cues:
         text = _CUE.sub("", text)
-    chunks, pos, lead = [], 0, 0.0
-    for m in _PAUSE.finditer(text):
-        piece = text[pos:m.start()].strip()
-        if piece and words_of(piece):
-            chunks.append([piece, 0.0])
-        elif piece:  # only a cue so far - keep it for the next words
-            text = text[:m.end()] + " " + piece + text[m.end():]
-        seconds = PAUSE_SECONDS[m.group(1).upper()]
-        if chunks:
-            chunks[-1][1] += seconds
-        else:
-            lead += seconds  # a beat before the scene's first words
-        pos = m.end()
-    tail = text[pos:].strip()
-    if tail:
-        chunks.append([tail, 0.0])
-    # A chunk that is only a cue has nothing to say - fold it into the next chunk
-    merged = []
-    for piece, pause in chunks:
-        if merged and not words_of(merged[-1][0]):
-            merged[-1] = [f"{merged[-1][0]} {piece}", pause]
-        else:
-            merged.append([piece, pause])
-    spoken = [(p, s) for p, s in merged if words_of(p)] or [(scene["narration_text"], 0.0)]
+    # Split into alternating text / pause-marker tokens; never edit the string while scanning it
+    chunks, lead, held_cues = [], 0.0, ""
+    for token in re.split(r"(\[(?:PAUSE-SHORT|PAUSE)\])", text, flags=re.IGNORECASE):
+        piece = token.strip()
+        pause = _PAUSE.fullmatch(piece)
+        if pause:
+            seconds = PAUSE_SECONDS[pause.group(1).upper()]
+            if chunks:
+                chunks[-1][1] += seconds
+            else:
+                lead += seconds  # a beat before the scene's first words
+        elif piece and not words_of(piece):
+            held_cues += piece + " "  # a cue with no words yet ("[whispers] [PAUSE] Shut up.") waits for them
+        elif piece:
+            chunks.append([(held_cues + piece).strip(), 0.0])
+            held_cues = ""
+    spoken = [(p, s) for p, s in chunks] or [(scene["narration_text"], 0.0)]
     # ("", seconds) = silence only, before the first words
     return ([("", lead)] if lead else []) + spoken
