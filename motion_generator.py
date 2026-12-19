@@ -67,6 +67,15 @@ def apply_motion(image_path: str, duration_seconds: float, scene_id: int, clips_
         output_path,
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0 and "Invalid data found" in result.stderr:
+        # Some generated JPEGs use encodings FFmpeg's decoder lacks ("Not yet implemented");
+        # Pillow reads them, so re-save as PNG and try once more
+        from PIL import Image
+        png_path = os.path.join(clips_dir, f"scene_{scene_id:02d}_source.png")
+        Image.open(image_path).convert("RGB").save(png_path)
+        cmd[cmd.index(image_path)] = png_path
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        os.remove(png_path)
     if result.returncode != 0:
         raise RuntimeError(f"FFmpeg motion pass failed for scene {scene_id}: {result.stderr[-500:]}")
     return output_path
