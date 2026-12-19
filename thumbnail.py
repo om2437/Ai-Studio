@@ -3,7 +3,7 @@ from typing import Literal
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel
 from llm import generate_structured
-from image_generator import _generate_raw_image, IMAGE_WIDTH, IMAGE_HEIGHT
+from image_generator import _generate_raw_image, reference_image, IMAGE_WIDTH, IMAGE_HEIGHT
 
 # Pillow here has no complex-script shaping (raqm), so Devanagari would render broken -
 # the title is always in Latin letters (English, or Hinglish for Hindi videos)
@@ -53,8 +53,9 @@ def _image_prompt(idea: dict, bible: dict) -> tuple:
         c = chars.get(name)
         if not c:
             continue
-        if c.get("ref_url"):
-            refs.append(c["ref_url"])
+        ref = reference_image(c)
+        if ref:
+            refs.append(ref)
             parts.append(f"{name} ({c['visual_tokens']}) must look exactly like the person in reference image {len(refs)}")
         else:
             parts.append(f"{name}: {c['visual_tokens']}")

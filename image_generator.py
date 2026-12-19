@@ -110,7 +110,7 @@ def build_prompt(scene: dict, bible: dict) -> tuple:
         # A scene set decades earlier uses the character's younger look and sheet when there is one
         is_young = c["name"] in young and c.get("young_visual_tokens")
         tokens = c["young_visual_tokens"] if is_young else c["visual_tokens"]
-        ref = c.get("young_ref_url") if is_young else c.get("ref_url")
+        ref = reference_image(c, young=bool(is_young))
         if ref:
             refs.append(ref)
             parts.append(f"{c['name']} ({tokens}) must look exactly like the person in reference image {len(refs)}")
@@ -135,6 +135,20 @@ def build_prompt(scene: dict, bible: dict) -> tuple:
     parts.append("No text, letters, numbers or logos anywhere in the image")
     parts.append(_strip_photo_words(bible["palette"]))
     return ". ".join(p.strip().rstrip(".") for p in parts if p), refs
+
+
+def reference_image(character: dict, young: bool = False) -> str:
+    """The character's reference sheet for an image request. The saved file is sent inline: the
+    URL Pollinations returned when the sheet was drawn expires after a few weeks (then every
+    request using it fails with 404), while the local copy lasts. The URL is only a fallback."""
+    path = character.get("young_ref_path" if young else "ref_path")
+    if path and os.path.exists(path):
+        with open(path, "rb") as f:
+            data = f.read()
+        mime = _image_mime(data)
+        if mime:
+            return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+    return character.get("young_ref_url" if young else "ref_url") or ""
 
 
 def _image_mime(data: bytes) -> str:
