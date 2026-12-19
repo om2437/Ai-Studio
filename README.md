@@ -44,6 +44,7 @@ Each project's state is saved to `project.json` after every stage. A failed or i
 
 ## Engineering highlights
 
+- **Runs in the background:** each video is made by its own worker process with a live progress view, so switching projects or closing the tab doesn't stop it. A lock allows one run per project, and every finished image, voice line and clip is saved the moment it's done, so an interrupted run resumes without paying twice.
 - **Built to survive failures:** retries with exponential backoff, fallback to a second model when the main one is overloaded (503), and a clean stop when a daily quota runs out instead of failing scene by scene.
 - **Cost-aware:** image QA runs on a separate model so it doesn't use up the free-tier quota the script stages need. Edits regenerate only the scenes that changed.
 - **Timing from real audio:** clip lengths come from the measured narration, so the voice and visuals never drift.
@@ -108,6 +109,7 @@ The music plays softly and dips automatically whenever the narrator speaks. With
 |---|---|
 | `app.py` | Streamlit interface |
 | `pipeline.py` | Runs the stages, saves and resumes project state |
+| `runner.py` | Background worker, live status file, one-run-per-project lock |
 | `script_generator.py` | Script writing and refinement |
 | `scene_breakdown.py` | Script → scenes |
 | `character_bible.py` | Visual styles, characters and locations |

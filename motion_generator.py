@@ -46,7 +46,10 @@ def apply_motion(image_path: str, duration_seconds: float, scene_id: int, clips_
     """Turns a still into a 1080p clip lasting at least as long as the narration, with a
     slow camera move that continues for the full duration."""
     output_path = os.path.join(clips_dir, f"scene_{scene_id:02d}.mp4")
-    total_frames = max(2, math.ceil(duration_seconds * FPS))
+    # Rendered under a temporary name and renamed when complete, so an interrupted run never
+    # leaves a half clip that a later run would mistake for a finished one
+    tmp_path = os.path.join(clips_dir, f"scene_{scene_id:02d}.tmp.mp4")
+    total_frames = _frames(duration_seconds)
     z, x, y = _motion_expressions(motion, total_frames - 1)
 
     vf = (
@@ -64,7 +67,7 @@ def apply_motion(image_path: str, duration_seconds: float, scene_id: int, clips_
         "-frames:v", str(total_frames),
         "-c:v", "libx264", "-crf", "18", "-preset", "slow",
         "-r", str(FPS),
-        output_path,
+        tmp_path,
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0 and "Invalid data found" in result.stderr:
@@ -78,7 +81,28 @@ def apply_motion(image_path: str, duration_seconds: float, scene_id: int, clips_
         os.remove(png_path)
     if result.returncode != 0:
         raise RuntimeError(f"FFmpeg motion pass failed for scene {scene_id}: {result.stderr[-500:]}")
+    os.replace(tmp_path, output_path)
     return output_path
+
+
+def _frames(duration_seconds: float) -> int:
+    return max(2, math.ceil(duration_seconds * FPS))
+
+
+def _reusable_clip(path: str, image_path: str, audio_path: str, duration_seconds: float) -> bool:
+    """A clip from an earlier run is kept if it is newer than its image and narration and has
+    exactly the length this narration needs (a redone image or line makes it stale)."""
+    try:
+        if os.path.getsize(path) == 0:
+            return False
+        if os.path.getmtime(path) < max(os.path.getmtime(image_path), os.path.getmtime(audio_path)):
+            return False
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
+                                "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path],
+                               capture_output=True, text=True)
+        return probe.returncode == 0 and int(probe.stdout.strip() or 0) == _frames(duration_seconds)
+    except (OSError, ValueError):
+        return False
 
 
 def apply_motion_to_all(scenes: list, images: dict, narration: dict, clips_dir: str, progress_callback=None) -> dict:
@@ -98,7 +122,11 @@ def apply_motion_to_all(scenes: list, images: dict, narration: dict, clips_dir: 
         else:
             try:
                 duration = audio["duration"] + PAUSE_SECONDS + XFADE_SECONDS
-                results[sid] = apply_motion(image["path"], duration, sid, clips_dir, pick_motion(scene))
+                existing = os.path.join(clips_dir, f"scene_{sid:02d}.mp4")
+                if _reusable_clip(existing, image["path"], audio["path"], duration):
+                    results[sid] = existing
+                else:
+                    results[sid] = apply_motion(image["path"], duration, sid, clips_dir, pick_motion(scene))
             except Exception as e:
                 results[sid] = {"error": str(e)}
                 print(f"Scene {sid} motion failed: {e}")

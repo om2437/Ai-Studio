@@ -1,6 +1,7 @@
 import hashlib
 import os
 import shutil
+import time
 import streamlit as st
 from script_generator import generate_script, romanize_script, revise_script
 from character_bible import STYLE_PRESETS
@@ -11,6 +12,7 @@ from pipeline import (create_project, run_pipeline, load_state, save_state, appr
 from editor import create_version, describe_summary, revoice_version
 from thumbnail import make_thumbnail
 from youtube_meta import generate_youtube_meta
+from runner import start_run, run_state
 from image_generator import image_stats
 from db import init_db, save_project, list_projects
 
@@ -151,27 +153,44 @@ def open_version(root: str, project_dir: str):
         "language": state.get("language", DEFAULT_LANGUAGE),
     })
     status = project_status(state)
+    run, run_status = run_state(project_dir)
+    if run == "running":
+        return  # the project page shows the live run
     if status == "Video ready":
         st.session_state["pipeline_outcome"] = {"ok": True, "result": state["result"]}
     elif status == "Review images":
         st.session_state["pipeline_outcome"] = {"ok": False, "stage": "review", "review": True}
+    elif run == "failed":
+        st.session_state["pipeline_outcome"] = run_status["outcome"]
 
 
 def run_and_store(project_dir: str):
-    with st.status("Working on it...", expanded=True) as status:
-        try:
-            outcome = run_pipeline(project_dir, log=status.write)
-        except Exception as e:
-            outcome = {"ok": False, "stage": "pipeline", "errors": {"exception": str(e)}}
-        st.session_state["pipeline_outcome"] = outcome
-        if outcome["ok"]:
-            result = outcome["result"]
-            save_project(st.session_state["topic"], st.session_state["approved_script"], result["video"], result["srt"])
-            status.update(label="Done", state="complete")
-        elif outcome.get("review"):
-            status.update(label="Images ready for review", state="complete")
-        else:
-            status.update(label="Stopped - see errors below", state="error")
+    """Starts (or resumes) the pipeline in a background process. The page then only watches it,
+    so switching projects, refreshing or closing the tab doesn't stop the run."""
+    st.session_state.pop("pipeline_outcome", None)
+    start_run(project_dir)
+
+
+@st.fragment(run_every=2)
+def run_monitor(project_dir: str):
+    run, status = run_state(project_dir)
+    if run != "running":
+        if run in ("done", "failed", "review"):
+            st.session_state["pipeline_outcome"] = status["outcome"]
+        st.rerun(scope="app")
+    lines = status.get("log") or ["Starting..."]
+    elapsed = int(time.time() - status.get("started", time.time()))
+    st.subheader("Working on it...")
+    st.caption(f"Running in the background for {elapsed // 60}m {elapsed % 60:02d}s. "
+               "You can switch projects or close this tab - it keeps going.")
+    progress = status.get("progress")
+    if progress:
+        st.progress(progress["done"] / max(progress["total"], 1),
+                    text=f"{lines[-1]} {progress['stage']} {progress['done']}/{progress['total']}")
+    else:
+        st.info(lines[-1])
+    with st.expander("Log"):
+        st.code("\n".join(lines[-30:]), language=None, wrap_lines=True)
 
 
 # ---------------------------------------------------------------- Sidebar
@@ -188,8 +207,9 @@ def sidebar():
             continue
         stamp = os.path.basename(project_dir).split("_")[0]
         date = f"{stamp[6:8]}/{stamp[4:6]}/{stamp[:4]}" if len(stamp) >= 8 else stamp
+        label = "Running" if run_state(list_versions(project_dir)[-1])[0] == "running" else project_status(state)
         st.sidebar.button(
-            f"{state['topic'].title()} · {project_status(state)}",
+            f"{state['topic'].title()} · {label}",
             key=f"open_{project_dir}", help=f"Created {date}", width="stretch",
             type="primary" if project_dir == current else "secondary",
             on_click=open_project, args=(project_dir,),
@@ -591,13 +611,21 @@ def project_page(project_dir: str):
         with versions_col:
             versions_menu(root, project_dir)
 
+    run = run_state(project_dir)[0]
+    if run == "running":
+        steps(2 if state.get("images_approved") else 1)
+        run_monitor(project_dir)
+        return
+
     if outcome is None and project_status(state) == "Edit planned":
         steps(0)
         edit_preview(state, root, project_dir)
     elif outcome is None:
         steps(1)
         st.subheader("Continue this project")
-        st.caption("Finished images and narration are reused - only the missing parts are made.")
+        if run == "interrupted":
+            st.warning("The last run was cut off (the app was closed or restarted).")
+        st.caption("Finished images, narration and clips are reused - only the missing parts are made.")
         if st.button("Continue", type="primary"):
             run_and_store(project_dir)
             st.rerun()

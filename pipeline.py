@@ -65,10 +65,14 @@ def _errors(results: dict) -> dict:
     return {sid: r["error"] for sid, r in results.items() if r and "error" in r}
 
 
-def run_pipeline(project_dir: str, log=print) -> dict:
+def run_pipeline(project_dir: str, log=print, progress=None) -> dict:
     """Runs (or resumes) every stage for a project. Finished stages and finished scenes are
     skipped, so rerunning after a failure only redoes what's missing.
+    progress(stage, done, total) is called as scenes finish, for a live progress bar.
     Returns {"ok": True, "result": {...}, "image_qa": {...}} or {"ok": False, "stage": ..., "errors": {...}}."""
+    def counter(stage: str):
+        return (lambda done, total: progress(stage, done, total)) if progress else None
+
     state = load_state(project_dir)
 
     if "scenes" not in state:
@@ -97,7 +101,7 @@ def run_pipeline(project_dir: str, log=print) -> dict:
 
     state["images"] = generate_all_scene_images(
         scenes, state["bible"], os.path.join(project_dir, "images"), state["seed"],
-        existing=state.get("images"), on_result=save_images,
+        existing=state.get("images"), on_result=save_images, progress_callback=counter("Images"),
     )
     # Keep the run's quality numbers with the project, so runs can be compared over time
     state["image_stats"] = image_stats(state["images"])
@@ -113,9 +117,16 @@ def run_pipeline(project_dir: str, log=print) -> dict:
         return {"ok": False, "stage": "review", "review": True}
 
     log("Generating narration...")
+
+    # Save after every scene: narration costs credits, an interrupted run must never pay twice
+    def save_narration(narration: dict):
+        state["narration"] = narration
+        save_state(project_dir, state)
+
     state["narration"] = generate_all_narration(
         scenes, os.path.join(project_dir, "audio"), existing=state.get("narration"),
         language=state.get("language", "hi"), voice_id=project_voice(state),
+        on_result=save_narration, progress_callback=counter("Narration"),
     )
     save_state(project_dir, state)
 
@@ -124,7 +135,8 @@ def run_pipeline(project_dir: str, log=print) -> dict:
         return {"ok": False, "stage": "narration", "errors": {"narration": narration_errors}}
 
     log("Applying motion to scenes...")
-    clips = apply_motion_to_all(scenes, state["images"], state["narration"], os.path.join(project_dir, "clips"))
+    clips = apply_motion_to_all(scenes, state["images"], state["narration"], os.path.join(project_dir, "clips"),
+                                progress_callback=counter("Motion"))
     motion_errors = {sid: c["error"] for sid, c in clips.items() if isinstance(c, dict)}
     if motion_errors:
         return {"ok": False, "stage": "motion", "errors": {"motion": motion_errors}}

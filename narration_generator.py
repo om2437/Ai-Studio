@@ -58,6 +58,19 @@ def _voice_settings() -> VoiceSettings:
                          similarity_boost=0.75, style=0.4, use_speaker_boost=True)
 
 
+def _tmp_path(path: str) -> str:
+    """Where a file is written before it is complete: same folder, same extension (ffmpeg needs it)."""
+    stem, ext = os.path.splitext(path)
+    return f"{stem}.tmp{ext}"
+
+
+def _write_atomic(path: str, data: bytes):
+    """A file either exists complete or not at all - an interrupted run never leaves half a file."""
+    with open(_tmp_path(path), "wb") as f:
+        f.write(data)
+    os.replace(_tmp_path(path), path)
+
+
 def _join_with_silence(parts: list, out_path: str):
     """Concatenates mp3 chunks, putting each chunk's pause of silence after it."""
     cmd, graph, labels = ["ffmpeg", "-y"], [], []
@@ -72,10 +85,11 @@ def _join_with_silence(parts: list, out_path: str):
             graph.append(f"[{i}:a]aformat=sample_rates=44100:channel_layouts=mono{pad}{label}")
         labels.append(label)
     graph.append("".join(labels) + f"concat=n={len(parts)}:v=0:a=1[out]")
-    cmd += ["-filter_complex", ";".join(graph), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "128k", out_path]
+    cmd += ["-filter_complex", ";".join(graph), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "128k", _tmp_path(out_path)]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"Joining narration chunks failed: {result.stderr[-400:]}")
+    os.replace(_tmp_path(out_path), out_path)
 
 
 def generate_scene_narration(scene: dict, audio_dir: str, language: str = "hi", voice_id: str = None,
@@ -107,8 +121,7 @@ def generate_scene_narration(scene: dict, audio_dir: str, language: str = "hi", 
         return with_retries(call, label=f"Narration scene {scene['scene_id']}")
 
     if len(chunks) == 1 and chunks[0][1] == 0:
-        with open(path, "wb") as f:
-            f.write(speak(chunks[0][0], previous_text, next_text))
+        _write_atomic(path, speak(chunks[0][0], previous_text, next_text))
     else:
         # Each chunk is spoken separately and joined with exact silences - a model can't be
         # trusted to hold a 0.9 s comic beat on its own
@@ -120,8 +133,7 @@ def generate_scene_narration(scene: dict, audio_dir: str, language: str = "hi", 
             prev = chunks[i - 1][0] if i and chunks[i - 1][0] else previous_text
             nxt = chunks[i + 1][0] if i + 1 < len(chunks) else next_text
             part = os.path.join(audio_dir, f"scene_{scene['scene_id']:02d}_part{i}.mp3")
-            with open(part, "wb") as f:
-                f.write(speak(text, prev, nxt))
+            _write_atomic(part, speak(text, prev, nxt))
             parts.append((part, pause))
         _join_with_silence(parts, path)
         for part, _ in parts:
@@ -134,9 +146,10 @@ def generate_scene_narration(scene: dict, audio_dir: str, language: str = "hi", 
 
 
 def generate_all_narration(scenes: list, audio_dir: str, existing: dict = None, progress_callback=None,
-                           language: str = "hi", voice_id: str = None) -> dict:
+                           language: str = "hi", voice_id: str = None, on_result=None) -> dict:
     """Generates narration for every scene, reusing audio already generated for this project
-    (so a retry doesn't burn TTS credits twice).
+    (so a retry doesn't burn TTS credits twice). on_result(results) is called after each newly
+    recorded scene so the caller can persist it - an interrupted run then never pays for it again.
     Returns {scene_id: {"path": ..., "duration": ...} or {"error": "..."}}."""
     os.makedirs(audio_dir, exist_ok=True)
     results = dict(existing or {})
@@ -155,6 +168,8 @@ def generate_all_narration(scenes: list, audio_dir: str, existing: dict = None, 
             path, duration = generate_scene_narration(scene, audio_dir, language, voice_id, prev_text, next_text)
             results[sid] = {"path": path, "duration": duration}
             scene["duration_seconds"] = duration
+            if on_result:
+                on_result(results)
         except Exception as e:
             results[sid] = {"error": str(e)}
             print(f"Scene {sid} narration failed: {e}")
