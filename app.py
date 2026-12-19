@@ -10,6 +10,7 @@ from pipeline import (create_project, run_pipeline, load_state, save_state, appr
                       list_project_dirs, list_versions)
 from editor import create_version, describe_summary, revoice_version
 from thumbnail import make_thumbnail
+from youtube_meta import generate_youtube_meta
 from image_generator import image_stats
 from db import init_db, save_project, list_projects
 
@@ -438,6 +439,7 @@ def done_panel(outcome: dict, project_dir: str):
     preview_then_all(scene_items(load_state(project_dir)), thumb)
 
     thumbnail_section(project_dir)
+    youtube_section(project_dir)
 
     st.divider()
     st.subheader("Edit this video")
@@ -501,6 +503,38 @@ def thumbnail_section(project_dir: str):
                 state["thumbnail"] = make_thumbnail(state, os.path.join(project_dir, "out"), attempt)
         except Exception as e:
             st.error(f"Couldn't make a thumbnail: {e}")
+            return
+        save_state(project_dir, state)
+        st.rerun()
+
+
+def youtube_section(project_dir: str):
+    st.divider()
+    st.subheader("YouTube title & description")
+    state = load_state(project_dir)
+    meta = state.get("youtube")
+
+    if meta:
+        st.caption("Three title options, each with a different hook. Copy one with the icon on the right.")
+        for title in meta["titles"]:
+            st.code(title, language=None, wrap_lines=True)
+        st.markdown("**Description** (chapters included)")
+        st.code(meta["description"], language=None, wrap_lines=True)
+        with st.expander("Tags"):
+            st.code(meta["tags"], language=None, wrap_lines=True)
+    else:
+        st.caption("Click-worthy titles, a description with chapters, hashtags and tags, written from this video.")
+
+    footer = st.text_area("Add to the end of every description (optional)", value=state.get("youtube_footer", ""),
+                          key=f"youtube_footer_{project_dir}", height=80,
+                          placeholder="e.g. links, credits, 'Subscribe for more documentaries'")
+    if st.button("Write new options" if meta else "Write title & description"):
+        state["youtube_footer"] = footer
+        try:
+            with st.spinner("Writing the title and description..."):
+                state["youtube"] = generate_youtube_meta(state, footer)
+        except Exception as e:
+            st.error(f"Couldn't write the title and description: {e}")
             return
         save_state(project_dir, state)
         st.rerun()

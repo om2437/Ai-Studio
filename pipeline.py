@@ -10,6 +10,7 @@ from narration_generator import generate_all_narration, project_voice
 from motion_generator import apply_motion_to_all
 from assembly import assemble_documentary
 from thumbnail import make_thumbnail
+from youtube_meta import generate_youtube_meta
 
 PROJECTS_DIR = "projects"
 
@@ -141,6 +142,13 @@ def run_pipeline(project_dir: str, log=print) -> dict:
         save_state(project_dir, state)
     except Exception as e:
         log(f"Thumbnail skipped: {e}")
+
+    log("Writing the YouTube title and description...")
+    try:
+        state["youtube"] = generate_youtube_meta(state, state.get("youtube_footer", ""))
+        save_state(project_dir, state)
+    except Exception as e:
+        log(f"YouTube title & description skipped: {e}")
 
     image_qa = {sid: r.get("qa") for sid, r in state["images"].items()}
     return {"ok": True, "result": result, "image_qa": image_qa}
