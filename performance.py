@@ -18,6 +18,35 @@ _CUE = re.compile(r"\[(" + "|".join(DELIVERY_CUES) + r")\]\s*", re.IGNORECASE)
 _ANY_BRACKET = re.compile(r"\[[^\]]*\]")
 
 
+# Writing notes a model sometimes leaves in the narration ("Pacing ab tez hoti hai.", "Softer tone.").
+# A pacing word only counts when an instruction follows it: "the tempo of the investigation" and
+# "he was pacing the room" are story; "camera" or "music" alone also appear in real narration.
+_DIRECTION = re.compile(
+    r"\b(?:(?:pacing|pace|tempo)\s+(?:ab|ko|now|here|should|is|gets?|becomes?|slows?|picks?|increases?|"
+    r"builds?|quickens?|tez|dheere|dheemi|dheema|badh)|(?:soft|slow)(?:er)? tone|tone ko|slow down here|"
+    r"narrator\s+(?:pauses|slows|whispers)|voice-?over|music (?:fades?|swells?|builds?|stops?|kicks in))\b",
+    re.IGNORECASE)
+_SENTENCE_END = re.compile(r"(?<=[.!?।])\s+")
+
+
+def strip_stage_directions(script: str) -> str:
+    """Removes sentences that direct the delivery instead of telling the story, so they are
+    never narrated. Headings, [PAUSE] markers and every other sentence stay as written."""
+    lines = []
+    for line in (script or "").split("\n"):
+        if line.lstrip().startswith("#"):
+            lines.append(line)
+            continue
+        # Parenthesised asides like "(slow down)" are always directions
+        line = re.sub(r"\s*\((?:[^()]*?)\)", lambda m: "" if _DIRECTION.search(m.group(0)) else m.group(0), line)
+        kept = [s for s in _SENTENCE_END.split(line) if not _DIRECTION.search(_ANY_BRACKET.sub("", s))]
+        cleaned = " ".join(kept)
+        # A pause marker left at the start of a line, or two in a row, is noise
+        cleaned = re.sub(r"(\[(?:PAUSE-SHORT|PAUSE)\]\s*){2,}", lambda m: m.group(0).split("]")[0] + "] ", cleaned)
+        lines.append(cleaned.rstrip() if cleaned.strip() or not line.strip() else "")
+    return "\n".join(lines)
+
+
 def words_of(text: str) -> list:
     """The spoken words only, for comparing two versions of a line."""
     return re.findall(r"[^\W_]+(?:'[^\W_]+)?", _ANY_BRACKET.sub(" ", text or "").lower())

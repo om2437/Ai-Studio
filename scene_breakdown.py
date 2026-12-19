@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel
 from llm import generate_structured
 from languages import DEFAULT_LANGUAGE, words_per_minute
-from performance import checked_performance, words_of
+from performance import checked_performance, words_of, strip_stage_directions
 
 SYSTEM_INSTRUCTION = """You break a documentary narration script into individual visual scenes.
 
@@ -87,6 +87,8 @@ def missing_phrases(script: str, scenes: list, min_words: int = 3) -> list:
 
 def breakdown_scenes(approved_script: str, language: str = DEFAULT_LANGUAGE, style_choice: str = None) -> list:
     """Breaks an approved script into a structured list of scenes."""
+    # Hand-edited or older scripts may still carry delivery notes; they must not be narrated
+    approved_script = strip_stage_directions(approved_script)
     prompt = f"Break this script into scenes:\n\n{approved_script}"
     scenes = generate_structured(prompt, scene_rules(language, style_choice), list[Scene], label="Scene breakdown")
 

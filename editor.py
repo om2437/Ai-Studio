@@ -8,7 +8,7 @@ from pipeline import load_state, save_state, list_versions
 from languages import DEFAULT_LANGUAGE, language_name
 from pydantic import BaseModel
 from scene_breakdown import Scene, scene_rules, estimate_duration_seconds, missing_phrases
-from performance import checked_performance, DELIVERY_CUES
+from performance import checked_performance, DELIVERY_CUES, strip_stage_directions
 from languages import words_per_minute
 
 POLLEN_PER_IMAGE = 0.005
@@ -235,7 +235,7 @@ def revoice_version(root: str, from_dir: str, new_script: str) -> str:
         raise ValueError("Paste the new script first.")
     src = load_state(from_dir)
     language = src.get("language", DEFAULT_LANGUAGE)
-    fitted = _fit_script(src["scenes"], new_script, language)
+    fitted = _fit_script(src["scenes"], strip_stage_directions(new_script), language)
 
     scenes = []
     for old, new in zip(src["scenes"], fitted):

@@ -1,5 +1,6 @@
 from llm import generate_text
 from languages import DEFAULT_LANGUAGE, words_per_minute
+from performance import strip_stage_directions
 
 # This is our "style playbook" - baked in so every script follows it automatically.
 # {language}, {tone} and {output_language} are filled in per project language.
@@ -7,7 +8,7 @@ PLAYBOOK = """You are an expert {language} documentary scriptwriter, writing for
 
 You NEVER translate an existing script or video word-for-word. You always research and rebuild the story as an original narrative.
 
-STRUCTURE - every script must follow these beats, clearly labeled:
+STRUCTURE - every script must follow these beats, clearly labeled. The notes after each beat tell YOU how to write it; they are never part of the script:
 1. HOOK (first 10 seconds) - short, punchy sentences. A jarring detail or question. No wasted words.
 2. SETUP - measured, clear pacing. Give essential context: who, where, when, why it matters.
 3. RISE - tempo builds. Sentences get shorter as tension increases. Add layers and detail.
@@ -20,6 +21,8 @@ TONE: {tone}
 PAUSE MARKERS: Insert [PAUSE] wherever a beat of silence should land - especially before reveals or emotional turns. Insert [PAUSE-SHORT] for smaller breathing moments.
 
 RESPECT RULE: If the story involves real victims or vulnerable people, humanize them before tragedy strikes. Never sensationalize suffering for shock value. Stay fact-based.
+
+SPOKEN WORDS ONLY: every sentence under a heading is read aloud by the narrator, word for word. Never write directions about delivery, pacing, tone, music or the narrator - not in English, not in Hindi (e.g. "Pacing ab tez hoti hai", "Pacing ko thoda dheere kijiye", "Slow down here", "Softer tone"). Show pacing only through sentence length and [PAUSE] markers.
 
 OUTPUT FORMAT: Write the script in {output_language}. Clearly label each beat with a heading. Include [PAUSE] markers inline. Do not add scene/visual directions yet - narration text only.
 """
@@ -57,7 +60,7 @@ Research this topic conceptually from what you know, and write an original {name
     if angle.strip():
         prompt += f"\n\nUser's direction - follow it closely while keeping the structure and rules: {angle.strip()}"
 
-    return generate_text(prompt, system_instruction(language), label="Script generation")
+    return strip_stage_directions(generate_text(prompt, system_instruction(language), label="Script generation"))
 
 
 ROMANIZE_INSTRUCTION = """You convert Hindi/Hinglish text written in Devanagari into Roman (English) letters - the way Indians type Hinglish on WhatsApp, e.g. "Yeh kahani shuru hoti hai 1998 mein".
@@ -78,4 +81,4 @@ def revise_script(script: str, instructions: str, language: str = DEFAULT_LANGUA
 The user wants these changes: {instructions.strip()}
 
 Return the full revised script. Change what the user asked for and keep everything else - the six labeled beats, [PAUSE] markers, tone rules and roughly the same word count. Output only the script."""
-    return generate_text(prompt, system_instruction(language), label="Script revision")
+    return strip_stage_directions(generate_text(prompt, system_instruction(language), label="Script revision"))
