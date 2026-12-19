@@ -28,7 +28,7 @@ An AI video pipeline built in Python. It writes the script, plans the scenes, dr
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
     A[Topic] --> B[Script<br/>Gemini]
     B -->|you edit| C[Scene plan +<br/>character bible]
     C --> D[Images<br/>Pollinations]
